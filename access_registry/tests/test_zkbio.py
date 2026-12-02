@@ -683,6 +683,7 @@ class TestZKBioPresenceReport(FrappeTestCase):
 		cls.noevents = make_hr_person("Тестскудпосещ", "Безотметок")
 		cls.twojobs = make_hr_person("Тестскудпосещ", "Сдвумя")
 		cls.partleave = make_hr_person("Тестскудпосещ", "Отпусксовм")
+		cls.cardless = make_hr_person("Тестскудпосещ", "Бескарта")
 		make_employment(cls.main, "ОсновноеМестоРаботы", "emp-pr-1")
 		make_employment(cls.parttimer, "Совместительство", "emp-pr-2")
 		vac_emp = make_employment(cls.vacationer, "ОсновноеМестоРаботы", "emp-pr-3")
@@ -693,6 +694,7 @@ class TestZKBioPresenceReport(FrappeTestCase):
 		part_emp = make_employment(cls.partleave, "Совместительство", "emp-pr-8")
 		make_absence(cls.vacationer, vac_emp.name, MON, "abs-pr-1")
 		make_absence(cls.partleave, part_emp.name, MON, "abs-pr-2")
+		make_employment(cls.cardless, "ОсновноеМестоРаботы", "emp-pr-9")
 		make_server("TSKDPS")
 		run_server_sync(
 			"TSKDPS",
@@ -701,6 +703,10 @@ class TestZKBioPresenceReport(FrappeTestCase):
 			fetch=lambda _s: [
 				person_row("pr1", "Тестскудпосещ", "Основной", pin="801"),
 				person_row("pr2", "Тестскудпосещ", "Сдвумя", pin="802"),
+				person_row("pr3", "Тестскудпосещ", "Совместитель", pin="803"),
+				person_row("pr4", "Тестскудпосещ", "Отпускная", pin="804"),
+				person_row("pr5", "Тестскудпосещ", "Безотметок", pin="805"),
+				person_row("pr6", "Тестскудпосещ", "Отпусксовм", pin="806"),
 			],
 		)
 
@@ -725,6 +731,7 @@ class TestZKBioPresenceReport(FrappeTestCase):
 
 	def test_base_rows_and_comment(self):
 		rows = self.rows_by_person({"date_from": MON, "date_to": MON})
+		self.assertNotIn(self.cardless.name, rows)  # без карты СКУД — не в отчёте
 		self.assertEqual(rows[self.noevents.name]["comment"], "Нет отметок")
 		self.assertEqual(rows[self.vacationer.name]["comment"], "Отпуск ежегодный")
 		self.assertEqual(rows[self.main.name]["comment"], "")

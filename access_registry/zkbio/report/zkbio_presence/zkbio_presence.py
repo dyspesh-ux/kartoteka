@@ -86,10 +86,20 @@ def execute(filters=None):
 	employments = employments_map()
 	include_part_time = cint(filters.get("include_part_time"))
 	department_filter = filters.get("department") or ""
+	carded = set(
+		frappe.get_all(
+			"ZKBio Person",
+			filters={"missing_in_source": 0, "person": ["is", "set"]},
+			pluck="person",
+			limit_page_length=0,
+		)
+	)
 	persons = []
 	for row in frappe.get_all(
 		"Person", filters={"status": "Работает"}, fields=["name", "full_name"], limit_page_length=0
 	):
+		if row.name not in carded:  # отчёт — только по сотрудникам с картой СКУД
+			continue
 		emp = employments.get(row.name)
 		if not include_part_time and (not emp or not emp["main"]):
 			continue
@@ -157,11 +167,9 @@ def _columns():
 	return [
 		column("day", "Дата", 95, "Date"),
 		column("person_name", "Сотрудник", 220),
-		column("person", "Карточка", 140, "Link", "Person"),
 		column("department", "Подразделение", 180),
 		column("first_event", "Приход", 90),
 		column("last_event", "Уход", 90),
 		column("late_minutes", "Опоздание, мин", 100, "Int"),
-		column("events_count", "Событий", 80, "Int"),
 		column("comment", "Комментарий", 180),
 	]
