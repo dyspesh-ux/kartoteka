@@ -622,3 +622,157 @@ class TestZKBioLatecomersReport(FrappeTestCase):
 			{(r["person"], r["day"]) for r in default_rows},
 			{(r["person"], r["day"]) for r in explicit_rows},
 		)
+
+
+def ensure_zup1():
+	if not frappe.db.exists("Info Base", "ZUP1"):
+		frappe.get_doc(
+			{
+				"doctype": "Info Base",
+				"source_code": "ZUP1",
+				"title": "ZUP1",
+				"base_url": "http://127.0.0.1:9/hs",
+			}
+		).insert(ignore_permissions=True)
+
+
+def make_employment(person, kind, guid):
+	ensure_zup1()
+	return frappe.get_doc(
+		{
+			"doctype": "Employment",
+			"record_key": f"ZUP1:{guid}",
+			"source": "ZUP1",
+			"guid": guid,
+			"person": person.name,
+			"title": f"{person.last_name} {person.first_name}",
+			"status": "Работает",
+			"employment_kind_code": kind,
+			"missing": 0,
+		}
+	).insert(ignore_permissions=True)
+
+
+def make_absence(person, employment, day, guid):
+	ensure_zup1()
+	return frappe.get_doc(
+		{
+			"doctype": "HR Absence",
+			"record_key": f"ZUP1:{guid}:ОТ:{day}",
+			"source": "ZUP1",
+			"employment_guid": guid,
+			"employment": employment,
+			"state_code": "ОТ",
+			"state": "Отпуск ежегодный",
+			"category": "Отпуск",
+			"date_from": day,
+			"person": person.name,
+		}
+	).insert(ignore_permissions=True)
+
+
+class TestZKBioPresenceReport(FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from access_registry.zkbio.sync import run_server_sync
+
+		cls.main = make_hr_person("Тестскудпосещ", "Основной")
+		cls.parttimer = make_hr_person("Тестскудпосещ", "Совместитель")
+		cls.vacationer = make_hr_person("Тестскудпосещ", "Отпускная")
+		cls.noevents = make_hr_person("Тестскудпосещ", "Безотметок")
+		cls.twojobs = make_hr_person("Тестскудпосещ", "Сдвумя")
+		cls.partleave = make_hr_person("Тестскудпосещ", "Отпусксовм")
+		make_employment(cls.main, "ОсновноеМестоРаботы", "emp-pr-1")
+		make_employment(cls.parttimer, "Совместительство", "emp-pr-2")
+		vac_emp = make_employment(cls.vacationer, "ОсновноеМестоРаботы", "emp-pr-3")
+		make_employment(cls.noevents, "ОсновноеМестоРаботы", "emp-pr-4")
+		make_employment(cls.twojobs, "ОсновноеМестоРаботы", "emp-pr-5")
+		make_employment(cls.twojobs, "Совместительство", "emp-pr-6")
+		make_employment(cls.partleave, "ОсновноеМестоРаботы", "emp-pr-7")
+		part_emp = make_employment(cls.partleave, "Совместительство", "emp-pr-8")
+		make_absence(cls.vacationer, vac_emp.name, MON, "abs-pr-1")
+		make_absence(cls.partleave, part_emp.name, MON, "abs-pr-2")
+		make_server("TSKDPS")
+		run_server_sync(
+			"TSKDPS",
+			"persons",
+			commit=False,
+			fetch=lambda _s: [
+				person_row("pr1", "Тестскудпосещ", "Основной", pin="801"),
+				person_row("pr2", "Тестскудпосещ", "Сдвумя", pin="802"),
+			],
+		)
+
+		def dt(day, hour, minute=0):
+			return frappe.utils.get_datetime(f"{day} {hour:02d}:{minute:02d}:00")
+
+		events = [
+			event_row("pr1e", dt(MON, 9, 20), pin="801"),
+			event_row("pr2e", dt(MON, 8, 50), pin="802"),
+			event_row("pr1f", dt(MON, 18, 5), pin="801"),
+		]
+		run_server_sync("TSKDPS", "events", commit=False, fetch=fetch_with(events))
+
+	def rows_for(self, filters):
+		from access_registry.zkbio.report.zkbio_presence.zkbio_presence import execute
+
+		_columns, rows = execute(filters)
+		return rows
+
+	def rows_by_person(self, filters):
+		return {r["person"]: r for r in self.rows_for(filters)}
+
+	def test_base_rows_and_comment(self):
+		rows = self.rows_by_person({"date_from": MON, "date_to": MON})
+		self.assertEqual(rows[self.noevents.name]["comment"], "Нет отметок")
+		self.assertEqual(rows[self.vacationer.name]["comment"], "Отпуск ежегодный")
+		self.assertEqual(rows[self.main.name]["comment"], "")
+		self.assertEqual(rows[self.main.name]["first_event"], "09:20")
+		self.assertEqual(rows[self.main.name]["last_event"], "18:05")
+
+	def test_late_minutes(self):
+		rows = self.rows_by_person({"date_from": MON, "date_to": MON})
+		self.assertEqual(rows[self.main.name]["late_minutes"], 20)
+		self.assertFalse(rows[self.twojobs.name]["late_minutes"])
+
+	def test_parttimers_hidden_by_default_shown_with_flag(self):
+		rows = self.rows_by_person({"date_from": MON, "date_to": MON})
+		self.assertNotIn(self.parttimer.name, rows)
+		self.assertIn(self.twojobs.name, rows)  # есть основное место — не теряется
+		rows = self.rows_by_person({"date_from": MON, "date_to": MON, "include_part_time": 1})
+		self.assertEqual(rows[self.parttimer.name]["comment"], "Нет отметок")
+
+	def test_absence_only_main_employment(self):
+		rows = self.rows_by_person({"date_from": MON, "date_to": MON})
+		# отсутствие Отпусксовм привязано к совместительству — комментария нет
+		self.assertEqual(rows[self.partleave.name]["comment"], "Нет отметок")
+
+	def test_absent_with_events_kept(self):
+		from access_registry.zkbio.sync import run_server_sync
+
+		day = frappe.utils.add_days(MON, 1)  # вторник: отпуск кончился, событие есть
+		run_server_sync(
+			"TSKDPS",
+			"events",
+			commit=False,
+			fetch=fetch_with([event_row("pr3e", frappe.utils.get_datetime(f"{day} 08:55:00"), pin="801")]),
+		)
+		rows = self.rows_by_person({"date_from": day, "date_to": day})
+		row = rows[self.main.name]
+		self.assertEqual(row["first_event"], "08:55")
+		self.assertEqual(row["comment"], "")
+
+	def test_only_issues(self):
+		rows = self.rows_by_person({"date_from": MON, "date_to": MON, "only_issues": 1})
+		self.assertIn(self.main.name, rows)  # опоздал
+		self.assertIn(self.noevents.name, rows)  # без отметок
+		self.assertNotIn(self.twojobs.name, rows)  # вовремя
+		self.assertNotIn(self.vacationer.name, rows)  # отсутствие объяснено
+
+	def test_weekends(self):
+		weekdays = {frappe.utils.add_days(MON, i) for i in range(5)}
+		rows = self.rows_for({"date_from": MON, "date_to": SAT})
+		self.assertEqual({r["day"] for r in rows}, weekdays)
+		rows = self.rows_for({"date_from": MON, "date_to": SAT, "show_weekends": 1})
+		self.assertIn(SAT, {r["day"] for r in rows})
