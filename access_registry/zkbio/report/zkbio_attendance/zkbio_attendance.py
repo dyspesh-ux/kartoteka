@@ -10,7 +10,9 @@
 """
 
 import frappe
-from frappe.utils import add_days, cint, getdate
+from frappe.utils import cint, getdate
+
+from access_registry.zkbio.report.common import report_dates  # noqa: F401  (re-export)
 
 BASE_SQL = """
 select e.person, date(e.event_time) as day,
@@ -43,17 +45,6 @@ def column(fieldname, label, width=0, fieldtype="Data", options=None):
 	if options:
 		col["options"] = options
 	return col
-
-
-def report_dates(filters) -> tuple:
-	"""Period of any СКУД report: both dates optional, the default is yesterday.
-
-	Static filters of Auto Email Report rely on this default («yesterday's report daily»).
-	"""
-	yesterday = add_days(getdate(), -1)
-	date_from = getdate(filters.get("date_from")) if filters.get("date_from") else yesterday
-	date_to = getdate(filters.get("date_to")) if filters.get("date_to") else yesterday
-	return date_from, date_to
 
 
 def _query(filters, threshold=None):
