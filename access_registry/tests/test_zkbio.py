@@ -348,6 +348,9 @@ class TestZKBioAttendanceReport(FrappeTestCase):
 		cls.present = make_hr_person("Тестскудотчёт", "Пётр")
 		cls.vacationer = make_hr_person("Тестскудотчёт", "Вера")
 		cls.dismissed = make_hr_person("Тестскудотчёт", "Уволен")
+		make_employment(cls.present, "ОсновноеМестоРаботы", "emp-at-1")
+		make_employment(cls.vacationer, "ОсновноеМестоРаботы", "emp-at-2")
+		make_employment(cls.dismissed, "ОсновноеМестоРаботы", "emp-at-3")
 		make_server("TSKDO")
 		run_server_sync(
 			"TSKDO",
@@ -407,22 +410,27 @@ class TestZKBioAttendanceReport(FrappeTestCase):
 		self.assertEqual(str(mine[0]["last_event"])[:5], "18:00")
 		self.assertEqual(mine[0]["events_count"], 2)
 
-	def test_absent_hidden_by_default_shown_with_flag(self):
+	def test_absent_shown_as_comment(self):
 		from access_registry.zkbio.report.zkbio_attendance.zkbio_attendance import execute
 
-		filters = {"date_from": self.day, "date_to": self.day}
-		_columns, rows = execute(filters)
-		self.assertNotIn(self.vacationer.name, {r["person"] for r in rows})
-		_columns, rows = execute({**filters, "show_absent": 1})
+		_columns, rows = execute({"date_from": self.day, "date_to": self.day})
 		mine = [r for r in rows if r["person"] == self.vacationer.name]
-		self.assertEqual(mine[0]["absence"], "Отпуск ежегодный")
+		self.assertEqual(mine[0]["comment"], "Отпуск ежегодный")
 
 	def test_dismissed_never_shown(self):
 		from access_registry.zkbio.report.zkbio_attendance.zkbio_attendance import execute
 
-		for extra in ({}, {"show_absent": 1}):
-			_columns, rows = execute({"date_from": self.day, "date_to": self.day, **extra})
-			self.assertNotIn(self.dismissed.name, {r["person"] for r in rows})
+		_columns, rows = execute({"date_from": self.day, "date_to": self.day})
+		self.assertNotIn(self.dismissed.name, {r["person"] for r in rows})
+
+	def test_slim_columns(self):
+		from access_registry.zkbio.report.zkbio_attendance.zkbio_attendance import execute
+
+		columns, _rows = execute({"date_from": self.day, "date_to": self.day})
+		fieldnames = {c["fieldname"] for c in columns}
+		self.assertNotIn("person", fieldnames)
+		self.assertNotIn("events_count", fieldnames)
+		self.assertIn("comment", fieldnames)
 
 	def test_attendance_defaults_unchanged(self):
 		from access_registry.zkbio.report.zkbio_attendance.zkbio_attendance import execute
@@ -453,6 +461,9 @@ class TestZKBioNoPassesReport(FrappeTestCase):
 		cls.no_card = make_hr_person("Тестскудбезкарта", "Нина")
 		cls.with_events = make_hr_person("Тестскудбезпроходов", "Семён")
 		cls.on_leave = make_hr_person("Тестскудбезпроходов", "Ольга")
+		make_employment(cls.no_card, "ОсновноеМестоРаботы", "emp-np-1")
+		make_employment(cls.with_events, "ОсновноеМестоРаботы", "emp-np-2")
+		make_employment(cls.on_leave, "ОсновноеМестоРаботы", "emp-np-3")
 		make_server("TSKDB")
 		run_server_sync(
 			"TSKDB",
@@ -461,6 +472,7 @@ class TestZKBioNoPassesReport(FrappeTestCase):
 			fetch=lambda _s: [
 				person_row("b1", "Тестскудбезпроходов", "Семён", pin="601"),
 				person_row("b2", "Тестскудбезпроходов", "Ольга", pin="602"),
+				person_row("b3", "Тестскудбезкарта", "Нина", pin="603"),
 			],
 		)
 		yesterday = frappe.utils.get_datetime(f"{cls.from_} 10:00:00")
@@ -496,12 +508,20 @@ class TestZKBioNoPassesReport(FrappeTestCase):
 
 		_columns, rows = execute({"date_from": self.from_, "date_to": self.to})
 		persons = {r["person"] for r in rows}
-		self.assertIn(self.no_card.name, persons)  # работает, событий нет, карты нет
+		self.assertIn(self.no_card.name, persons)  # карта есть, событий нет
 		self.assertNotIn(self.with_events.name, persons)  # события были
 		self.assertNotIn(self.on_leave.name, persons)  # отпуск на весь период
 		mine = [r for r in rows if r["person"] == self.no_card.name][0]
-		self.assertEqual(mine["has_card"], 0)
 		self.assertEqual(mine["absence_days"], 0)
+
+	def test_cardless_not_shown(self):
+		from access_registry.zkbio.report.zkbio_no_passes.zkbio_no_passes import execute
+
+		person = make_hr_person("Тестскудбезкарты", "Гриша")
+		make_employment(person, "ОсновноеМестоРаботы", "emp-np-9")
+		_columns, rows = execute({"date_from": self.from_, "date_to": self.to})
+		names = {r["person_name"] for r in rows}
+		self.assertFalse(any("Тестскудбезкарты" in n for n in names))
 
 
 _TODAY = frappe.utils.getdate()
@@ -518,6 +538,9 @@ class TestZKBioLatecomersReport(FrappeTestCase):
 		cls.early = make_hr_person("Тестскудопозд", "Ранний")
 		cls.late = make_hr_person("Тестскудопозд", "Поздний")
 		cls.on_leave = make_hr_person("Тестскудопозд", "Отпускная")
+		make_employment(cls.early, "ОсновноеМестоРаботы", "emp-lt-1")
+		make_employment(cls.late, "ОсновноеМестоРаботы", "emp-lt-2")
+		make_employment(cls.on_leave, "ОсновноеМестоРаботы", "emp-lt-3")
 		make_server("TSKDLT")
 		run_server_sync(
 			"TSKDLT",
@@ -568,9 +591,12 @@ class TestZKBioLatecomersReport(FrappeTestCase):
 		from access_registry.zkbio.report.zkbio_latecomers.zkbio_latecomers import execute
 
 		_columns, rows = execute({"date_from": MON, "date_to": MON})
-		self.assertEqual([r["person"] for r in rows], [self.late.name])
-		self.assertEqual(rows[0]["late_minutes"], 20)
-		self.assertEqual(rows[0]["first_event"], "09:20")
+		by_person = {r["person"]: r for r in rows}
+		# вовремя пришедшего нет; опоздавшая отпускная видна с комментарием
+		self.assertNotIn(self.early.name, by_person)
+		self.assertEqual(by_person[self.late.name]["late_minutes"], 20)
+		self.assertEqual(by_person[self.late.name]["first_event"], "09:20")
+		self.assertEqual(by_person[self.on_leave.name]["comment"], "Отпуск ежегодный")
 
 	def test_only_late_off_shows_all(self):
 		from access_registry.zkbio.report.zkbio_latecomers.zkbio_latecomers import execute
@@ -586,7 +612,8 @@ class TestZKBioLatecomersReport(FrappeTestCase):
 		from access_registry.zkbio.report.zkbio_latecomers.zkbio_latecomers import execute
 
 		_columns, rows = execute({"date_from": MON, "date_to": MON, "threshold": "9:10"})
-		self.assertEqual(rows[0]["late_minutes"], 10)
+		mine = [r for r in rows if r["person"] == self.late.name]
+		self.assertEqual(mine[0]["late_minutes"], 10)
 
 	def test_exact_threshold_is_not_late(self):
 		from access_registry.zkbio.report.zkbio_latecomers.zkbio_latecomers import execute
@@ -603,14 +630,12 @@ class TestZKBioLatecomersReport(FrappeTestCase):
 		_columns, rows = execute({"date_from": MON, "date_to": SAT, "only_late": 0, "show_weekends": 1})
 		self.assertIn(SAT, {r["day"] for r in rows})
 
-	def test_absent_excluded(self):
+	def test_absent_shown_as_comment(self):
 		from access_registry.zkbio.report.zkbio_latecomers.zkbio_latecomers import execute
 
 		_columns, rows = execute({"date_from": MON, "date_to": MON, "only_late": 0})
-		self.assertNotIn(self.on_leave.name, {r["person"] for r in rows})
-		_columns, rows = execute({"date_from": MON, "date_to": MON, "only_late": 0, "show_absent": 1})
 		mine = [r for r in rows if r["person"] == self.on_leave.name]
-		self.assertEqual(mine[0]["absence"], "Отпуск ежегодный")
+		self.assertEqual(mine[0]["comment"], "Отпуск ежегодный")
 
 	def test_default_dates_yesterday(self):
 		from access_registry.zkbio.report.zkbio_latecomers.zkbio_latecomers import execute
