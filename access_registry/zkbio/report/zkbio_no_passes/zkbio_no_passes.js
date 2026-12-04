@@ -3,20 +3,9 @@
 
 frappe.query_reports["ZKBio No Passes"] = {
 	filters: [
-		{
-			fieldname: "date_from",
-			label: __("С даты"),
-			fieldtype: "Date",
-			default: frappe.datetime.add_days(frappe.datetime.get_today(), -7),
-			reqd: 1,
-		},
-		{
-			fieldname: "date_to",
-			label: __("По дату"),
-			fieldtype: "Date",
-			default: frappe.datetime.get_today(),
-			reqd: 1,
-		},
+		{ fieldname: "date_from", label: __("С даты"), fieldtype: "Date" },
+		{ fieldname: "date_to", label: __("По дату"), fieldtype: "Date" },
 		{ fieldname: "department", label: __("Подразделение"), fieldtype: "Link", options: "HR Department" },
+		{ fieldname: "include_part_time", label: __("Включая совместителей"), fieldtype: "Check" },
 	],
 };
